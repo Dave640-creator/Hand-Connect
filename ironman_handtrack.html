@@ -1,0 +1,1148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>STARK INDUSTRIES — Hand Interface</title>
+    
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@400;500;700;900&family=Share+Tech+Mono&display=swap');
+
+        :root {
+            --gold: #FFB347;
+            --gold-bright: #FFD700;
+            --red: #C0392B;
+            --red-bright: #FF4444;
+            --blue: #4FC3F7;
+            --blue-glow: #00BFFF;
+            --arc: #A8EDFF;
+            --arc-glow: rgba(168, 237, 255, 0.8);
+            --bg: #020A0F;
+            --panel-bg: rgba(0, 10, 20, 0.75);
+            --panel-border: rgba(79, 195, 247, 0.35);
+            --text-main: #E0F7FF;
+            --text-dim: rgba(168, 237, 255, 0.55);
+            --font-hud: 'Orbitron', monospace;
+            --font-data: 'Share Tech Mono', monospace;
+        }
+
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+
+        body {
+            font-family: var(--font-hud);
+            background: var(--bg);
+            color: var(--text-main);
+            overflow: hidden;
+        }
+
+        /* ── VIDEO STACK ── */
+        .video-container { position: absolute; width: 100vw; height: 100vh; }
+
+        .input_video {
+            position: absolute; top: 0; left: 0;
+            width: 100%; height: 100%;
+            object-fit: cover;
+            transform: scaleX(-1);
+            z-index: 0;
+            filter: brightness(0.45) saturate(0.7) hue-rotate(195deg);
+        }
+
+        #bgCanvas, #mainCanvas {
+            position: absolute; top: 0; left: 0;
+            width: 100%; height: 100%;
+            object-fit: cover;
+            transform: scaleX(-1);
+        }
+        #bgCanvas  { z-index: 1; pointer-events: none; }
+        #mainCanvas{ z-index: 5; pointer-events: none; }
+
+        /* ── SCAN LINES ── */
+        .scanlines {
+            position: absolute; inset: 0; z-index: 6; pointer-events: none;
+            background: repeating-linear-gradient(
+                0deg,
+                transparent,
+                transparent 2px,
+                rgba(0,0,0,0.06) 2px,
+                rgba(0,0,0,0.06) 4px
+            );
+        }
+
+        /* ── CORNER BRACKETS ── */
+        .corner { position: absolute; z-index: 8; pointer-events: none; width: 60px; height: 60px; }
+        .corner::before, .corner::after {
+            content: '';
+            position: absolute;
+            background: var(--blue);
+            box-shadow: 0 0 10px var(--blue-glow);
+        }
+        .corner::before { width: 100%; height: 2px; }
+        .corner::after  { width: 2px;  height: 100%; }
+        .corner.tl { top: 16px; left: 16px; }
+        .corner.tr { top: 16px; right: 16px; transform: scaleX(-1); }
+        .corner.bl { bottom: 16px; left: 16px; transform: scaleY(-1); }
+        .corner.br { bottom: 16px; right: 16px; transform: scale(-1); }
+
+        /* ── GLOBAL HUD PANEL ── */
+        .panel {
+            background: var(--panel-bg);
+            backdrop-filter: blur(14px);
+            -webkit-backdrop-filter: blur(14px);
+            border: 1px solid var(--panel-border);
+            border-radius: 4px;
+            padding: 14px 18px;
+            box-shadow:
+                0 0 30px rgba(0,140,200,0.12),
+                inset 0 0 20px rgba(79,195,247,0.04);
+            position: relative;
+        }
+        .panel::before {
+            content: '';
+            position: absolute;
+            top: 0; left: 16px; right: 16px; height: 1px;
+            background: linear-gradient(90deg, transparent, var(--blue), transparent);
+        }
+        .panel-label {
+            font-size: 0.58rem; letter-spacing: 0.15em;
+            color: var(--text-dim); text-transform: uppercase;
+            margin-bottom: 10px;
+        }
+
+        /* ── TOP BAR ── */
+        #topBar {
+            position: absolute; top: 0; left: 0; right: 0;
+            z-index: 10; pointer-events: none;
+            height: 44px;
+            background: linear-gradient(180deg, rgba(0,10,20,0.9) 0%, transparent 100%);
+            display: flex; align-items: center; justify-content: space-between;
+            padding: 0 80px;
+            border-bottom: 1px solid rgba(79,195,247,0.2);
+        }
+        #topBar .brand {
+            font-size: 0.75rem; font-weight: 700; letter-spacing: 0.3em;
+            color: var(--gold); text-shadow: 0 0 12px var(--gold);
+        }
+        #topBar .status-row { display: flex; gap: 24px; align-items: center; }
+        #topBar .status-item { font-family: var(--font-data); font-size: 0.65rem; color: var(--text-dim); }
+        #topBar .status-item span { color: var(--arc); }
+
+        /* ── LEFT HUD ── */
+        #leftHud {
+            position: absolute; top: 64px; left: 20px;
+            z-index: 10; display: flex; flex-direction: column; gap: 12px;
+            pointer-events: none; width: 220px;
+        }
+
+        .stat-row {
+            display: flex; justify-content: space-between; align-items: center;
+            font-family: var(--font-data); font-size: 0.72rem;
+            color: var(--text-dim); margin-bottom: 6px;
+        }
+        .stat-row:last-child { margin-bottom: 0; }
+        .stat-row .val { color: var(--arc); font-weight: 700; letter-spacing: 0.08em; }
+        .stat-row .val.alert { color: var(--gold); animation: blink 0.8s step-end infinite; }
+        @keyframes blink { 50% { opacity: 0.3; } }
+
+        /* Power bar */
+        .bar-wrap { display: flex; flex-direction: column; gap: 4px; margin-bottom: 6px; }
+        .bar-label { font-family: var(--font-data); font-size: 0.6rem; color: var(--text-dim); display: flex; justify-content: space-between; }
+        .bar-track {
+            height: 4px; background: rgba(79,195,247,0.12); border-radius: 2px;
+            overflow: hidden;
+        }
+        .bar-fill {
+            height: 100%; border-radius: 2px;
+            background: linear-gradient(90deg, var(--blue), var(--arc));
+            box-shadow: 0 0 8px var(--blue-glow);
+            transition: width 0.3s ease;
+        }
+        .bar-fill.gold { background: linear-gradient(90deg, var(--red), var(--gold)); box-shadow: 0 0 8px var(--gold); }
+
+        /* ── RIGHT HUD ── */
+        #rightHud {
+            position: absolute; top: 64px; right: 20px;
+            z-index: 10; display: flex; flex-direction: column; gap: 12px;
+            pointer-events: none; width: 220px;
+        }
+
+        /* Arc Reactor mini widget */
+        #arcWidget {
+            display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 16px;
+        }
+        #arcReactorSvg { width: 72px; height: 72px; filter: drop-shadow(0 0 12px var(--blue-glow)); }
+        .arc-label { font-size: 0.6rem; letter-spacing: 0.2em; color: var(--text-dim); text-transform: uppercase; }
+        .arc-pct { font-size: 1.1rem; font-weight: 900; color: var(--arc); letter-spacing: 0.05em; }
+
+        /* Gesture display */
+        #gestureBox { text-align: center; padding: 14px; }
+        #gestureIcon { font-size: 2rem; margin-bottom: 6px; line-height: 1; }
+        #gestureName { font-size: 0.65rem; font-weight: 700; letter-spacing: 0.2em; color: var(--gold); text-shadow: 0 0 10px var(--gold); }
+        #gestureSub  { font-size: 0.55rem; color: var(--text-dim); margin-top: 3px; letter-spacing: 0.1em; }
+
+        /* ── BOTTOM BAR ── */
+        #bottomBar {
+            position: absolute; bottom: 0; left: 0; right: 0;
+            z-index: 10;
+            height: 50px;
+            background: linear-gradient(0deg, rgba(0,10,20,0.9) 0%, transparent 100%);
+            display: flex; align-items: center; justify-content: center;
+            gap: 8px;
+            border-top: 1px solid rgba(79,195,247,0.15);
+            pointer-events: none;
+        }
+        #bottomBar.interactive { pointer-events: all; }
+
+        .mode-btn {
+            background: var(--panel-bg);
+            border: 1px solid var(--panel-border);
+            color: var(--text-dim);
+            font-family: var(--font-hud);
+            font-size: 0.58rem; font-weight: 700;
+            letter-spacing: 0.15em; text-transform: uppercase;
+            padding: 6px 14px;
+            border-radius: 3px;
+            cursor: pointer;
+            transition: all 0.25s;
+        }
+        .mode-btn:hover { color: var(--text-main); border-color: var(--blue); box-shadow: 0 0 12px rgba(79,195,247,0.3); }
+        .mode-btn.active {
+            color: var(--gold); border-color: var(--gold);
+            background: rgba(255,179,71,0.08);
+            box-shadow: 0 0 14px rgba(255,215,0,0.25);
+        }
+
+        /* ── REPULSOR CHARGE INDICATOR (center bottom) ── */
+        #repulsorCharge {
+            position: absolute; bottom: 60px; left: 50%; transform: translateX(-50%);
+            z-index: 10; pointer-events: none;
+            display: flex; flex-direction: column; align-items: center; gap: 5px;
+            opacity: 0; transition: opacity 0.3s;
+        }
+        #repulsorCharge.visible { opacity: 1; }
+        .charge-ring { width: 36px; height: 36px; }
+        .charge-text { font-size: 0.55rem; letter-spacing: 0.2em; color: var(--arc); }
+
+        /* ── JARVIS STATUS TICKER ── */
+        #statusTicker {
+            position: absolute; bottom: 54px; left: 50%; transform: translateX(-50%);
+            z-index: 10; pointer-events: none;
+            font-family: var(--font-data); font-size: 0.62rem;
+            color: var(--text-dim); letter-spacing: 0.1em;
+            white-space: nowrap; overflow: hidden;
+            max-width: 400px;
+        }
+
+        /* ── SCAN RING (appears on pinch) ── */
+        #scanRing {
+            position: absolute; z-index: 9; pointer-events: none;
+            width: 120px; height: 120px;
+            transform: translate(-50%, -50%);
+            opacity: 0; transition: opacity 0.2s;
+        }
+
+        /* ── START OVERLAY ── */
+        #startOverlay {
+            position: absolute; inset: 0;
+            background: rgba(0,5,12,0.95);
+            z-index: 200;
+            display: flex; flex-direction: column;
+            justify-content: center; align-items: center;
+            backdrop-filter: blur(6px);
+            transition: opacity 0.6s ease;
+        }
+        #startOverlay .logo-wrap { position: relative; margin-bottom: 32px; }
+        #startOverlay .arc-logo {
+            width: 100px; height: 100px;
+            filter: drop-shadow(0 0 24px var(--blue-glow));
+            animation: arcSpin 8s linear infinite;
+        }
+        @keyframes arcSpin { to { filter: drop-shadow(0 0 24px var(--blue-glow)) drop-shadow(0 0 8px var(--arc)); } }
+        @keyframes pulsate { 0%,100%{opacity:1;} 50%{opacity:0.5;} }
+        #startOverlay h1 {
+            font-size: 1.4rem; font-weight: 900; letter-spacing: 0.4em;
+            color: var(--gold); text-shadow: 0 0 20px var(--gold);
+            margin-bottom: 4px;
+        }
+        #startOverlay .sub {
+            font-size: 0.65rem; letter-spacing: 0.3em;
+            color: var(--text-dim); margin-bottom: 10px;
+        }
+        #startOverlay .divider {
+            width: 240px; height: 1px;
+            background: linear-gradient(90deg, transparent, var(--blue), transparent);
+            margin: 20px auto;
+        }
+        #startOverlay p {
+            font-family: var(--font-data); font-size: 0.7rem;
+            color: var(--text-dim); margin-bottom: 32px;
+            text-align: center; max-width: 320px; line-height: 1.8;
+        }
+        .start-btn {
+            padding: 14px 44px; font-family: var(--font-hud);
+            font-size: 0.8rem; font-weight: 700; letter-spacing: 0.3em;
+            text-transform: uppercase;
+            background: transparent;
+            border: 1px solid var(--gold);
+            color: var(--gold);
+            cursor: pointer;
+            border-radius: 3px;
+            box-shadow: 0 0 20px rgba(255,215,0,0.25), inset 0 0 20px rgba(255,215,0,0.05);
+            transition: all 0.3s;
+        }
+        .start-btn:hover {
+            background: rgba(255,215,0,0.1);
+            box-shadow: 0 0 40px rgba(255,215,0,0.4), inset 0 0 20px rgba(255,215,0,0.1);
+            transform: scale(1.02);
+        }
+
+        .hidden { opacity: 0 !important; pointer-events: none !important; }
+    </style>
+</head>
+<body>
+
+<!-- ── START OVERLAY ── -->
+<div id="startOverlay">
+    <div class="logo-wrap">
+        <svg class="arc-logo" viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">
+            <!-- Arc Reactor SVG -->
+            <circle cx="50" cy="50" r="46" fill="none" stroke="rgba(79,195,247,0.3)" stroke-width="1"/>
+            <circle cx="50" cy="50" r="38" fill="none" stroke="rgba(79,195,247,0.5)" stroke-width="1.5"/>
+            <circle cx="50" cy="50" r="22" fill="rgba(168,237,255,0.08)" stroke="#4FC3F7" stroke-width="2"/>
+            <circle cx="50" cy="50" r="12" fill="rgba(168,237,255,0.2)" stroke="#A8EDFF" stroke-width="2"/>
+            <circle cx="50" cy="50" r="6" fill="#A8EDFF"/>
+            <!-- Spokes -->
+            <g stroke="#4FC3F7" stroke-width="1.5" opacity="0.8">
+                <line x1="50" y1="4" x2="50" y2="28"/>
+                <line x1="50" y1="72" x2="50" y2="96"/>
+                <line x1="4" y1="50" x2="28" y2="50"/>
+                <line x1="72" y1="50" x2="96" y2="50"/>
+                <line x1="19" y1="19" x2="36" y2="36"/>
+                <line x1="64" y1="64" x2="81" y2="81"/>
+                <line x1="81" y1="19" x2="64" y2="36"/>
+                <line x1="36" y1="64" x2="19" y2="81"/>
+            </g>
+            <animateTransform attributeName="transform" type="rotate" from="0 50 50" to="360 50 50" dur="10s" repeatCount="indefinite"/>
+        </svg>
+    </div>
+    <h1>STARK INDUSTRIES</h1>
+    <div class="sub">ADVANCED HAND INTERFACE — J.A.R.V.I.S. EDITION</div>
+    <div class="divider"></div>
+    <p>Grant camera access to initialize biometric sensors.<br>
+    Repulsor targeting and gesture recognition will auto-calibrate.</p>
+    <button class="start-btn" id="startBtn">INITIALIZE SYSTEM</button>
+</div>
+
+<!-- ── SCENE ── -->
+<div class="video-container">
+    <video class="input_video" autoplay playsinline></video>
+    <canvas id="bgCanvas"></canvas>
+    <canvas id="mainCanvas"></canvas>
+</div>
+
+<div class="scanlines"></div>
+<div class="corner tl"></div>
+<div class="corner tr"></div>
+<div class="corner bl"></div>
+<div class="corner br"></div>
+
+<!-- ── TOP BAR ── -->
+<div id="topBar" class="hidden">
+    <div class="brand">STARK INDUSTRIES</div>
+    <div class="status-row">
+        <div class="status-item">SYS <span>ONLINE</span></div>
+        <div class="status-item">HANDS <span id="ui-hands">0</span></div>
+        <div class="status-item">FPS <span id="ui-fps">--</span></div>
+        <div class="status-item">MODE <span id="ui-mode">MARK VII</span></div>
+    </div>
+</div>
+
+<!-- ── LEFT HUD ── -->
+<div id="leftHud" class="hidden">
+    <div class="panel">
+        <div class="panel-label">Biometric Data</div>
+        <div class="stat-row">Hand Count <span class="val" id="lh-hands">0</span></div>
+        <div class="stat-row">Spread L <span class="val" id="lh-spread">0%</span></div>
+        <div class="stat-row">Spread R <span class="val" id="lh-spread2">0%</span></div>
+        <div class="stat-row">Velocity <span class="val" id="lh-vel">0 u/s</span></div>
+    </div>
+    <div class="panel">
+        <div class="panel-label">Repulsor Output</div>
+        <div class="bar-wrap">
+            <div class="bar-label"><span>LEFT PALM</span><span id="bar-l-pct">0%</span></div>
+            <div class="bar-track"><div class="bar-fill" id="bar-l" style="width:0%"></div></div>
+        </div>
+        <div class="bar-wrap">
+            <div class="bar-label"><span>RIGHT PALM</span><span id="bar-r-pct">0%</span></div>
+            <div class="bar-track"><div class="bar-fill" id="bar-r" style="width:0%"></div></div>
+        </div>
+        <div class="bar-wrap" style="margin-top:6px">
+            <div class="bar-label"><span>ARC REACTOR</span><span id="bar-arc-pct">100%</span></div>
+            <div class="bar-track"><div class="bar-fill gold" id="bar-arc" style="width:100%"></div></div>
+        </div>
+    </div>
+</div>
+
+<!-- ── RIGHT HUD ── -->
+<div id="rightHud" class="hidden">
+    <div class="panel" id="arcWidget">
+        <div class="arc-label">Arc Reactor</div>
+        <svg id="arcReactorSvg" viewBox="0 0 80 80" xmlns="http://www.w3.org/2000/svg">
+            <circle cx="40" cy="40" r="37" fill="none" stroke="rgba(79,195,247,0.2)" stroke-width="1"/>
+            <circle cx="40" cy="40" r="30" fill="none" stroke="rgba(79,195,247,0.4)" stroke-width="1.5"/>
+            <circle id="arcRing" cx="40" cy="40" r="20" fill="rgba(168,237,255,0.05)" stroke="#4FC3F7" stroke-width="2" stroke-dasharray="126" stroke-dashoffset="0"/>
+            <circle cx="40" cy="40" r="10" fill="rgba(168,237,255,0.15)" stroke="#A8EDFF" stroke-width="1.5"/>
+            <circle id="arcCore" cx="40" cy="40" r="5" fill="#A8EDFF"/>
+            <g id="arcSpokes" stroke="#4FC3F7" stroke-width="1.2" opacity="0.7">
+                <line x1="40" y1="3" x2="40" y2="20"/>
+                <line x1="40" y1="60" x2="40" y2="77"/>
+                <line x1="3" y1="40" x2="20" y2="40"/>
+                <line x1="60" y1="40" x2="77" y2="40"/>
+                <line x1="14" y1="14" x2="26" y2="26"/>
+                <line x1="54" y1="54" x2="66" y2="66"/>
+                <line x1="66" y1="14" x2="54" y2="26"/>
+                <line x1="26" y1="54" x2="14" y2="66"/>
+            </g>
+        </svg>
+        <div class="arc-pct" id="arc-pct-display">100%</div>
+        <div class="arc-label" id="arc-status-text">NOMINAL</div>
+    </div>
+    <div class="panel" id="gestureBox">
+        <div class="panel-label">Gesture Recognition</div>
+        <div id="gestureIcon">✋</div>
+        <div id="gestureName">SCANNING...</div>
+        <div id="gestureDetail" style="font-family:var(--font-data);font-size:0.58rem;color:var(--text-dim);margin-top:6px;letter-spacing:0.08em;">Awaiting input</div>
+    </div>
+</div>
+
+<!-- ── BOTTOM MODE BAR ── -->
+<div id="bottomBar" class="hidden interactive">
+    <button class="mode-btn active" data-mode="MARK VII">MARK VII</button>
+    <button class="mode-btn" data-mode="JARVIS">J.A.R.V.I.S.</button>
+    <button class="mode-btn" data-mode="RESCUE">RESCUE</button>
+    <button class="mode-btn" data-mode="WAR MACHINE">WAR MACHINE</button>
+    <button class="mode-btn" data-mode="STEALTH">STEALTH</button>
+</div>
+
+<!-- ── STATUS TICKER ── -->
+<div id="statusTicker" class="hidden"></div>
+
+<!-- ── REPULSOR CHARGE RING ── -->
+<div id="repulsorCharge">
+    <svg class="charge-ring" viewBox="0 0 36 36">
+        <circle cx="18" cy="18" r="15" fill="none" stroke="rgba(79,195,247,0.2)" stroke-width="2"/>
+        <circle id="chargeRingPath" cx="18" cy="18" r="15" fill="none"
+            stroke="#A8EDFF" stroke-width="2.5"
+            stroke-dasharray="94.2" stroke-dashoffset="94.2"
+            stroke-linecap="round"
+            transform="rotate(-90 18 18)"/>
+    </svg>
+    <div class="charge-text">REPULSOR</div>
+</div>
+
+<script>
+/* ══════════════════════════════════════════════
+   STARK INDUSTRIES — HAND INTERFACE ENGINE
+   ══════════════════════════════════════════════ */
+
+const videoEl = document.querySelector('.input_video');
+const bgCanvas  = document.getElementById('bgCanvas');
+const mainCanvas= document.getElementById('mainCanvas');
+const bgCtx  = bgCanvas.getContext('2d');
+const ctx    = mainCanvas.getContext('2d');
+
+let W = window.innerWidth, H = window.innerHeight;
+let time = 0, lastTime = performance.now();
+let framesThisSecond = 0, lastFpsTime = performance.now();
+let currentHands = [], handVelocity = 0;
+
+// ── MODES ──
+const MODES = {
+    'MARK VII':   { joint:'#FFB347', tip:'#FFD700', beam:'#FF6B35', bg:'grid',    scanCol:'rgba(255,179,71,0.15)' },
+    'J.A.R.V.I.S.':{ joint:'#4FC3F7', tip:'#A8EDFF', beam:'#00BFFF', bg:'hex',   scanCol:'rgba(79,195,247,0.1)'  },
+    'RESCUE':     { joint:'#FF80AB', tip:'#FFCCDD', beam:'#FF4081', bg:'dots',    scanCol:'rgba(255,64,129,0.12)' },
+    'WAR MACHINE':{ joint:'#9E9E9E', tip:'#EEEEEE', beam:'#607D8B', bg:'lines',   scanCol:'rgba(158,158,158,0.12)'},
+    'STEALTH':    { joint:'#263238', tip:'#546E7A', beam:'#37474F', bg:'minimal', scanCol:'rgba(0,0,0,0.05)'      },
+};
+let currentMode = 'MARK VII';
+let M = MODES[currentMode];
+
+// ── PHYSICS ──
+let particles = [], ripples = [], beams = [];
+const FINGERTIPS = [4, 8, 12, 16, 20];
+const HAND_CONNECTIONS = window.HAND_CONNECTIONS || [
+    [0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],
+    [5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],
+    [13,17],[0,17],[17,18],[18,19],[19,20]
+];
+
+// ── AUDIO ──
+let audioCtx = null, humOsc = null, humGain = null;
+
+// ── STATE ──
+let arcEnergy = 100; // 0-100
+let repulsorChargeL = 0, repulsorChargeR = 0;
+let lastPinch = [false, false];
+let pinchStart = [0, 0]; // timestamp when pinch began
+let tickerQueue = [], tickerActive = false;
+
+// ── HEX GRID (background) ──
+let hexCells = [];
+const HEX_SIZE = 32;
+
+// ── UI refs ──
+const ui = {
+    hands:       document.getElementById('ui-hands'),
+    fps:         document.getElementById('ui-fps'),
+    mode:        document.getElementById('ui-mode'),
+    lhHands:     document.getElementById('lh-hands'),
+    lhSpread:    document.getElementById('lh-spread'),
+    lhSpread2:   document.getElementById('lh-spread2'),
+    lhVel:       document.getElementById('lh-vel'),
+    barL:        document.getElementById('bar-l'),
+    barLpct:     document.getElementById('bar-l-pct'),
+    barR:        document.getElementById('bar-r'),
+    barRpct:     document.getElementById('bar-r-pct'),
+    barArc:      document.getElementById('bar-arc'),
+    barArcPct:   document.getElementById('bar-arc-pct'),
+    arcPct:      document.getElementById('arc-pct-display'),
+    arcStatus:   document.getElementById('arc-status-text'),
+    arcCore:     document.getElementById('arcCore'),
+    arcRing:     document.getElementById('arcRing'),
+    gestureIcon: document.getElementById('gestureIcon'),
+    gestureName: document.getElementById('gestureName'),
+    gestureDetail: document.getElementById('gestureDetail'),
+    ticker:      document.getElementById('statusTicker'),
+    repulsor:    document.getElementById('repulsorCharge'),
+    chargeRing:  document.getElementById('chargeRingPath'),
+};
+
+/* ══ RESIZE ══ */
+function resize() {
+    W = window.innerWidth; H = window.innerHeight;
+    bgCanvas.width = mainCanvas.width = W;
+    bgCanvas.height = mainCanvas.height = H;
+    buildHexGrid();
+}
+window.addEventListener('resize', resize);
+
+function buildHexGrid() {
+    hexCells = [];
+    const rows = Math.ceil(H / (HEX_SIZE * 1.5)) + 2;
+    const cols = Math.ceil(W / (HEX_SIZE * Math.sqrt(3))) + 2;
+    for (let r = -1; r < rows; r++) {
+        for (let c = -1; c < cols; c++) {
+            const x = c * HEX_SIZE * Math.sqrt(3) + (r % 2) * HEX_SIZE * Math.sqrt(3) / 2;
+            const y = r * HEX_SIZE * 1.5;
+            hexCells.push({ x, y, pulse: Math.random() * Math.PI * 2, bright: 0 });
+        }
+    }
+}
+
+/* ══ INIT BUTTON ══ */
+document.getElementById('startBtn').addEventListener('click', () => {
+    const overlay = document.getElementById('startOverlay');
+    overlay.classList.add('hidden');
+    setTimeout(() => overlay.remove(), 700);
+
+    ['topBar','leftHud','rightHud','bottomBar','statusTicker'].forEach(id => {
+        document.getElementById(id).classList.remove('hidden');
+    });
+
+    initAudio();
+    initMediaPipe();
+    requestAnimationFrame(renderLoop);
+    jarvisSpeak("Good evening. All systems nominal. Hand interface initialized.");
+});
+
+/* ══ MODE BUTTONS ══ */
+document.querySelectorAll('.mode-btn').forEach(btn => {
+    btn.addEventListener('click', e => {
+        document.querySelectorAll('.mode-btn').forEach(b => b.classList.remove('active'));
+        e.target.classList.add('active');
+        currentMode = e.target.getAttribute('data-mode');
+        M = MODES[currentMode];
+        ui.mode.textContent = currentMode;
+        jarvisSpeak(`Switching to ${currentMode} mode.`);
+    });
+});
+
+/* ══ JARVIS TICKER ══ */
+const JARVIS_LINES = [
+    "Repulsor array calibrated.",
+    "Threat assessment: none detected.",
+    "Biometric lock confirmed.",
+    "Arc reactor output: stable.",
+    "Activating combat protocols.",
+    "Scanning for hostiles.",
+    "Flight systems on standby.",
+    "Mark VII armor: 100% integrity.",
+    "Friday, run a diagnostic.",
+    "Power rerouting to thrusters.",
+    "Malibu comms uplink nominal.",
+];
+function jarvisSpeak(msg) {
+    tickerQueue.push(msg);
+    if (!tickerActive) pumpTicker();
+}
+function pumpTicker() {
+    if (!tickerQueue.length) { tickerActive = false; return; }
+    tickerActive = true;
+    const msg = tickerQueue.shift();
+    ui.ticker.textContent = '';
+    let i = 0;
+    const iv = setInterval(() => {
+        ui.ticker.textContent += msg[i++];
+        if (i >= msg.length) {
+            clearInterval(iv);
+            setTimeout(pumpTicker, 2000);
+        }
+    }, 28);
+}
+setInterval(() => {
+    if (!tickerActive && Math.random() > 0.65) jarvisSpeak(JARVIS_LINES[Math.floor(Math.random()*JARVIS_LINES.length)]);
+}, 5000);
+
+/* ══ AUDIO ══ */
+function initAudio() {
+    try {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        humOsc = audioCtx.createOscillator();
+        humGain = audioCtx.createGain();
+        humOsc.type = 'sine';
+        humOsc.frequency.value = 80;
+        humGain.gain.value = 0;
+        humOsc.connect(humGain);
+        humGain.connect(audioCtx.destination);
+        humOsc.start();
+    } catch(e) {}
+}
+
+function triggerRepulsor() {
+    if (!audioCtx) return;
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(440, audioCtx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(80, audioCtx.currentTime + 0.25);
+    gain.gain.setValueAtTime(0.3, audioCtx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.3);
+    osc.connect(gain); gain.connect(audioCtx.destination);
+    osc.start(); osc.stop(audioCtx.currentTime + 0.35);
+}
+
+function triggerBeam() {
+    if (!audioCtx) return;
+    const buf = audioCtx.createBuffer(1, audioCtx.sampleRate * 0.5, audioCtx.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (1 - i/d.length);
+    const src = audioCtx.createBufferSource();
+    const gain = audioCtx.createGain();
+    const filter = audioCtx.createBiquadFilter();
+    filter.type = 'bandpass'; filter.frequency.value = 1800;
+    src.buffer = buf;
+    gain.gain.setValueAtTime(0.4, audioCtx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.5);
+    src.connect(filter); filter.connect(gain); gain.connect(audioCtx.destination);
+    src.start();
+}
+
+function updateHum(hands) {
+    if (!audioCtx || !humGain) return;
+    if (hands.length < 2) { humGain.gain.setTargetAtTime(0, audioCtx.currentTime, 0.15); return; }
+    const p1 = hands[0][8], p2 = hands[1][8];
+    const dist = Math.hypot(p1.x - p2.x, p1.y - p2.y);
+    const freq = 80 + (1 - Math.min(dist, 1)) * 280;
+    const vol  = 0.04 + (1 - Math.min(dist, 1)) * 0.1;
+    humOsc.frequency.setTargetAtTime(freq, audioCtx.currentTime, 0.1);
+    humGain.gain.setTargetAtTime(vol, audioCtx.currentTime, 0.1);
+}
+
+/* ══ HELPERS ══ */
+function dist2d(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
+function map(pt) { return { x: pt.x * W, y: pt.y * H }; }
+
+function glow(color, blur = 20) {
+    ctx.shadowBlur = blur;
+    ctx.shadowColor = color;
+}
+function noGlow() { ctx.shadowBlur = 0; }
+
+/* ══ PARTICLES ══ */
+function spawnParticles(pos, col, n = 2) {
+    for (let i = 0; i < n; i++) {
+        const ang = Math.random() * Math.PI * 2;
+        const spd = Math.random() * 4 + 1;
+        particles.push({ x:pos.x, y:pos.y, vx:Math.cos(ang)*spd, vy:Math.sin(ang)*spd - 1,
+            life:1, col, size: Math.random()*2.5+0.5 });
+    }
+}
+function spawnBeam(pos) {
+    beams.push({ x:pos.x, y:pos.y, angle: Math.random()*Math.PI*2,
+        length: 80 + Math.random()*120, life:1, col: M.beam });
+}
+function spawnRipple(pos, col, maxR = 160) {
+    ripples.push({ x:pos.x, y:pos.y, r:0, maxR, life:1, col });
+}
+
+/* ══ DRAW HEX BACKGROUND ══ */
+function hexPath(ctx, x, y, s) {
+    ctx.beginPath();
+    for (let i = 0; i < 6; i++) {
+        const a = (Math.PI / 3) * i - Math.PI/6;
+        const px = x + s * Math.cos(a), py = y + s * Math.sin(a);
+        i === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+}
+
+function drawBackground() {
+    bgCtx.globalCompositeOperation = 'destination-out';
+    bgCtx.fillStyle = `rgba(0,0,0,${0.12 + Math.min(handVelocity*8, 0.4)})`;
+    bgCtx.fillRect(0, 0, W, H);
+    bgCtx.globalCompositeOperation = 'source-over';
+
+    const mode = MODES[currentMode];
+    const scanA = mode.scanCol;
+
+    if (M.bg === 'hex' || M.bg === 'grid') {
+        // Hex grid
+        hexCells.forEach(h => {
+            h.pulse += 0.008;
+            const alpha = 0.03 + Math.sin(h.pulse) * 0.02 + h.bright * 0.15;
+            h.bright *= 0.97;
+            bgCtx.strokeStyle = `rgba(79,195,247,${alpha})`;
+            bgCtx.lineWidth = 0.5;
+            hexPath(bgCtx, h.x, h.y, HEX_SIZE - 2);
+            bgCtx.stroke();
+        });
+    } else if (M.bg === 'lines') {
+        // Grid lines
+        bgCtx.strokeStyle = 'rgba(97,97,97,0.07)';
+        bgCtx.lineWidth = 0.5;
+        const step = 40;
+        for (let x = 0; x < W; x += step) {
+            bgCtx.beginPath(); bgCtx.moveTo(x,0); bgCtx.lineTo(x,H); bgCtx.stroke();
+        }
+        for (let y = 0; y < H; y += step) {
+            bgCtx.beginPath(); bgCtx.moveTo(0,y); bgCtx.lineTo(W,y); bgCtx.stroke();
+        }
+    } else if (M.bg === 'dots') {
+        // Dot field
+        if (Math.random() > 0.98) {
+            const x = Math.random()*W, y = Math.random()*H;
+            bgCtx.beginPath(); bgCtx.arc(x, y, 1, 0, Math.PI*2);
+            bgCtx.fillStyle = 'rgba(255,64,129,0.3)'; bgCtx.fill();
+        }
+    }
+
+    // Scan sweep line (subtle)
+    const sweepX = (time * 0.12 % 1) * W;
+    const grad = bgCtx.createLinearGradient(sweepX - 40, 0, sweepX + 40, 0);
+    grad.addColorStop(0, 'transparent');
+    grad.addColorStop(0.5, scanA);
+    grad.addColorStop(1, 'transparent');
+    bgCtx.fillStyle = grad;
+    bgCtx.fillRect(sweepX - 40, 0, 80, H);
+}
+
+/* ══ DRAW HAND ══ */
+function drawHand(hand, handIdx) {
+    const jointCol  = M.joint;
+    const tipCol    = M.tip;
+    const beamCol   = M.beam;
+
+    // Connections (skeleton)
+    HAND_CONNECTIONS.forEach(([a, b]) => {
+        const pa = map(hand[a]), pb = map(hand[b]);
+        ctx.beginPath(); ctx.moveTo(pa.x, pa.y); ctx.lineTo(pb.x, pb.y);
+        ctx.strokeStyle = jointCol;
+        ctx.lineWidth = 1.5;
+        glow(jointCol, 10);
+        ctx.stroke();
+    });
+
+    // Joints
+    for (let i = 0; i < 21; i++) {
+        if (FINGERTIPS.includes(i)) continue;
+        const p = map(hand[i]);
+        ctx.beginPath(); ctx.arc(p.x, p.y, 3, 0, Math.PI*2);
+        ctx.fillStyle = jointCol;
+        glow(jointCol, 14);
+        ctx.fill();
+    }
+
+    // Fingertips — glowing orbs
+    FINGERTIPS.forEach((ti, idx) => {
+        const p = map(hand[ti]);
+
+        // Outer glow ring
+        const ring = ctx.createRadialGradient(p.x, p.y, 2, p.x, p.y, 14);
+        ring.addColorStop(0, tipCol);
+        ring.addColorStop(0.4, `${tipCol}80`);
+        ring.addColorStop(1, 'transparent');
+        ctx.beginPath(); ctx.arc(p.x, p.y, 14, 0, Math.PI*2);
+        ctx.fillStyle = ring;
+        glow(tipCol, 22);
+        ctx.fill();
+
+        // Core dot
+        ctx.beginPath(); ctx.arc(p.x, p.y, 4, 0, Math.PI*2);
+        ctx.fillStyle = '#fff';
+        glow(tipCol, 18);
+        ctx.fill();
+
+        // Sparks
+        if (Math.random() > 0.55) spawnParticles(p, tipCol, 1);
+    });
+
+    // Palm repulsor glow
+    const palm = map(hand[9]);
+    const repulsorGrad = ctx.createRadialGradient(palm.x, palm.y, 2, palm.x, palm.y, 28);
+    const charge = handIdx === 0 ? repulsorChargeL : repulsorChargeR;
+    repulsorGrad.addColorStop(0, `rgba(168,237,255,${0.15 + charge*0.4})`);
+    repulsorGrad.addColorStop(1, 'transparent');
+    ctx.beginPath(); ctx.arc(palm.x, palm.y, 28, 0, Math.PI*2);
+    ctx.fillStyle = repulsorGrad;
+    glow(beamCol, 30 * charge);
+    ctx.fill();
+
+    noGlow();
+}
+
+/* ══ DRAW TWO-HAND FX ══ */
+function drawDualHandFX(h1, h2) {
+    // Connecting plasma between matching fingertips
+    FINGERTIPS.forEach((ti, idx) => {
+        const p1 = map(h1[ti]), p2 = map(h2[ti]);
+        const d = dist2d(p1, p2);
+
+        if (d < 200) {
+            const t = 1 - d/200; // 0..1 as they approach
+
+            // Plasma arc with jitter
+            ctx.beginPath();
+            ctx.moveTo(p1.x, p1.y);
+            const mx = (p1.x+p2.x)/2 + (Math.random()-0.5)*d*0.3;
+            const my = (p1.y+p2.y)/2 + (Math.random()-0.5)*d*0.3;
+            ctx.quadraticCurveTo(mx, my, p2.x, p2.y);
+            ctx.strokeStyle = M.tip;
+            ctx.lineWidth = 2 * t;
+            glow(M.beam, 20 * t);
+            ctx.stroke();
+
+            // Bright arc shot when very close
+            if (d < 60 && Math.random() > 0.5) {
+                ctx.beginPath();
+                ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y);
+                ctx.strokeStyle = '#fff';
+                ctx.lineWidth = 1 + Math.random();
+                glow(M.beam, 30);
+                ctx.stroke();
+            }
+        }
+    });
+
+    // Central energy field between palms
+    const palm1 = map(h1[9]), palm2 = map(h2[9]);
+    const palDist = dist2d(palm1, palm2);
+    if (palDist < 350) {
+        const cx = (palm1.x + palm2.x) / 2, cy = (palm1.y + palm2.y) / 2;
+        const t = 1 - palDist/350;
+        const r = palDist * 0.5;
+        const fieldGrad = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
+        fieldGrad.addColorStop(0, `rgba(168,237,255,${t*0.15})`);
+        fieldGrad.addColorStop(0.6, `rgba(79,195,247,${t*0.06})`);
+        fieldGrad.addColorStop(1, 'transparent');
+        ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI*2);
+        ctx.fillStyle = fieldGrad;
+        glow(M.beam, 40 * t);
+        ctx.fill();
+
+        // Rotating mandala at center
+        const numLines = 8;
+        ctx.save(); ctx.translate(cx, cy); ctx.rotate(time * 0.8);
+        for (let i = 0; i < numLines; i++) {
+            const a = (i / numLines) * Math.PI * 2;
+            const len = r * 0.4 * t;
+            ctx.beginPath();
+            ctx.moveTo(0, 0);
+            ctx.lineTo(Math.cos(a)*len, Math.sin(a)*len);
+            ctx.strokeStyle = `rgba(168,237,255,${t*0.4})`;
+            ctx.lineWidth = 1;
+            glow(M.arc, 10);
+            ctx.stroke();
+        }
+        ctx.restore();
+    }
+    noGlow();
+}
+
+/* ══ PHYSICS UPDATE ══ */
+function updatePhysics() {
+    // Particles
+    for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        p.x += p.vx; p.y += p.vy;
+        p.vy += 0.08; p.life -= 0.025;
+        if (p.life <= 0) { particles.splice(i,1); continue; }
+        ctx.beginPath(); ctx.arc(p.x, p.y, p.size * p.life, 0, Math.PI*2);
+        ctx.fillStyle = p.col; ctx.globalAlpha = p.life; ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    // Ripples
+    for (let i = ripples.length - 1; i >= 0; i--) {
+        const r = ripples[i];
+        r.r += (r.maxR - r.r) * 0.1; r.life -= 0.025;
+        if (r.life <= 0) { ripples.splice(i,1); continue; }
+
+        // Multiple rings
+        for (let k = 0; k < 3; k++) {
+            const rad = r.r * (1 - k*0.08);
+            ctx.beginPath(); ctx.arc(r.x, r.y, rad, 0, Math.PI*2);
+            ctx.strokeStyle = r.col; ctx.lineWidth = (3-k) * r.life;
+            ctx.globalAlpha = r.life * (1 - k*0.25);
+            glow(r.col, 20 * r.life);
+            ctx.stroke();
+        }
+    }
+    ctx.globalAlpha = 1; noGlow();
+
+    // Beams (repulsor shots)
+    for (let i = beams.length - 1; i >= 0; i--) {
+        const b = beams[i];
+        b.life -= 0.05; b.length += 12;
+        if (b.life <= 0) { beams.splice(i,1); continue; }
+        const ex = b.x + Math.cos(b.angle)*b.length;
+        const ey = b.y + Math.sin(b.angle)*b.length;
+        ctx.beginPath(); ctx.moveTo(b.x, b.y); ctx.lineTo(ex, ey);
+        const grad = ctx.createLinearGradient(b.x, b.y, ex, ey);
+        grad.addColorStop(0, b.col); grad.addColorStop(1, 'transparent');
+        ctx.strokeStyle = grad; ctx.lineWidth = 3 * b.life;
+        glow(b.col, 20); ctx.globalAlpha = b.life; ctx.stroke();
+    }
+    ctx.globalAlpha = 1; noGlow();
+}
+
+/* ══ GESTURE DETECTION ══ */
+const GESTURES = {
+    PINCH:      { icon: '🤌', name: 'REPULSOR CHARGE', detail: 'Energy accumulated' },
+    OPEN_HAND:  { icon: '🖐',  name: 'OPEN HAND',       detail: 'Palm scanner active' },
+    FIST:       { icon: '✊',  name: 'FIST LOCK',       detail: 'Force containment' },
+    POINT:      { icon: '☝',  name: 'TARGET LOCK',     detail: 'Tracking acquired' },
+    PEACE:      { icon: '✌',  name: 'DUAL BEAM',       detail: 'Double repulsor' },
+};
+
+function detectGestures() {
+    if (!currentHands.length) return;
+
+    currentHands.forEach((hand, idx) => {
+        const thumb = hand[4], index = hand[8];
+        const pinchDist = dist2d(thumb, index);
+        const isPinching = pinchDist < 0.055;
+
+        if (isPinching) {
+            // Build up charge
+            if (!lastPinch[idx]) { pinchStart[idx] = time; }
+            const chargeT = Math.min((time - pinchStart[idx]) * 1.5, 1);
+            if (idx === 0) repulsorChargeL = chargeT;
+            else repulsorChargeR = chargeT;
+
+            // Show charge ring
+            ui.repulsor.classList.add('visible');
+            const offset = 94.2 * (1 - chargeT);
+            ui.chargeRing.style.strokeDashoffset = offset;
+
+            if (!lastPinch[idx]) {
+                const mid = { x:(thumb.x+index.x)/2, y:(thumb.y+index.y)/2 };
+                spawnRipple(map(mid), M.tip, 180);
+                triggerRepulsor();
+            }
+
+            // FIRE beam when fully charged
+            if (chargeT >= 1 && Math.random() > 0.9) {
+                const palmPt = map(hand[9]);
+                spawnBeam(palmPt);
+                spawnRipple(palmPt, M.beam, 250);
+                triggerBeam();
+                arcEnergy = Math.max(arcEnergy - 0.5, 10);
+            }
+
+            setGesture(GESTURES.PINCH);
+        } else {
+            if (lastPinch[idx]) {
+                // Release — full fire!
+                if (idx === 0 && repulsorChargeL > 0.5) {
+                    const palmPt = map(hand[9]);
+                    for (let k=0; k<4; k++) spawnBeam(palmPt);
+                    spawnRipple(palmPt, M.beam, 300);
+                    triggerBeam();
+                    arcEnergy = Math.max(arcEnergy - 2, 8);
+                }
+                if (idx === 1 && repulsorChargeR > 0.5) {
+                    const palmPt = map(hand[9]);
+                    for (let k=0; k<4; k++) spawnBeam(palmPt);
+                    spawnRipple(palmPt, M.beam, 300);
+                }
+            }
+            if (idx === 0) repulsorChargeL *= 0.85;
+            else repulsorChargeR *= 0.85;
+            if (repulsorChargeL < 0.05 && repulsorChargeR < 0.05) ui.repulsor.classList.remove('visible');
+
+            // Spread detection
+            const spread = dist2d(hand[8], hand[20]);
+            const spreadPct = Math.min(Math.round(spread * 320), 100);
+
+            // Check pointing (index extended, others bent)
+            const idxExt = hand[8].y < hand[6].y;
+            const midBent = hand[12].y > hand[10].y;
+            const ringBent = hand[16].y > hand[14].y;
+            const pinkyBent = hand[20].y > hand[18].y;
+            const peaceExt = hand[8].y < hand[6].y && hand[12].y < hand[10].y && ringBent && pinkyBent;
+
+            if (peaceExt) setGesture(GESTURES.PEACE);
+            else if (idxExt && midBent && ringBent && pinkyBent) setGesture(GESTURES.POINT);
+            else if (spreadPct > 55) setGesture(GESTURES.OPEN_HAND);
+            else setGesture(GESTURES.FIST);
+
+            // Bar updates
+            if (idx === 0) { ui.barL.style.width = spreadPct+'%'; ui.barLpct.textContent = spreadPct+'%'; }
+            else            { ui.barR.style.width = spreadPct+'%'; ui.barRpct.textContent = spreadPct+'%'; }
+
+            // Spread labels
+            if (idx === 0) ui.lhSpread.textContent = spreadPct+'%';
+            else           ui.lhSpread2.textContent = spreadPct+'%';
+        }
+
+        lastPinch[idx] = isPinching;
+    });
+
+    // Arc energy recharge
+    arcEnergy = Math.min(arcEnergy + 0.05, 100);
+}
+
+let lastGesture = '';
+function setGesture(g) {
+    if (g.name === lastGesture) return;
+    lastGesture = g.name;
+    ui.gestureIcon.textContent = g.icon;
+    ui.gestureName.textContent = g.name;
+    ui.gestureDetail.textContent = g.detail;
+}
+
+/* ══ ARC REACTOR HUD UPDATE ══ */
+function updateArcHUD() {
+    const pct = Math.round(arcEnergy);
+    ui.arcPct.textContent = pct + '%';
+    ui.barArc.style.width = pct + '%';
+    ui.barArcPct.textContent = pct + '%';
+    ui.arcStatus.textContent = pct > 70 ? 'NOMINAL' : pct > 40 ? 'MODERATE' : 'CRITICAL';
+
+    // Arc ring fill
+    const circumference = 2 * Math.PI * 20; // r=20
+    const offset = circumference * (1 - arcEnergy/100);
+    ui.arcRing.style.strokeDashoffset = offset;
+
+    // Core pulse
+    const coreSize = 4 + Math.sin(time * 3) * 1.5;
+    ui.arcCore.setAttribute('r', coreSize);
+    const glowVal = Math.round(4 + Math.sin(time * 3) * 4);
+    ui.arcCore.style.filter = `drop-shadow(0 0 ${glowVal}px #A8EDFF)`;
+}
+
+/* ══ MAIN RENDER LOOP ══ */
+function renderLoop(ts) {
+    requestAnimationFrame(renderLoop);
+    const dt = Math.min((ts - lastTime) / 1000, 0.05);
+    lastTime = ts; time += dt;
+
+    framesThisSecond++;
+    if (ts > lastFpsTime + 1000) {
+        ui.fps.textContent = framesThisSecond;
+        framesThisSecond = 0; lastFpsTime = ts;
+    }
+
+    drawBackground();
+
+    // Fade main canvas
+    ctx.globalCompositeOperation = 'destination-out';
+    ctx.fillStyle = 'rgba(0,0,0,0.18)';
+    ctx.fillRect(0, 0, W, H);
+
+    ctx.globalCompositeOperation = 'screen';
+
+    updatePhysics();
+
+    if (currentHands.length > 0) {
+        currentHands.forEach((hand, idx) => drawHand(hand, idx));
+        if (currentHands.length === 2) drawDualHandFX(currentHands[0], currentHands[1]);
+        detectGestures();
+    } else {
+        // Reset on no hands
+        repulsorChargeL *= 0.9; repulsorChargeR *= 0.9;
+        ui.lhSpread.textContent = '0%'; ui.lhSpread2.textContent = '0%';
+        ui.barL.style.width = '0%'; ui.barLpct.textContent = '0%';
+        ui.barR.style.width = '0%'; ui.barRpct.textContent = '0%';
+        ui.repulsor.classList.remove('visible');
+        if (lastGesture !== 'SCANNING') { lastGesture = 'SCANNING'; ui.gestureIcon.textContent='🔍'; ui.gestureName.textContent='SCANNING...'; ui.gestureDetail.textContent='No input detected'; }
+    }
+
+    // Velocity
+    ui.lhVel.textContent = (handVelocity * 1000).toFixed(0) + ' u/s';
+    const velClass = handVelocity > 0.02 ? 'alert' : '';
+    ui.lhVel.className = 'val ' + velClass;
+
+    ui.hands.textContent = ui.lhHands.textContent = currentHands.length;
+
+    updateArcHUD();
+
+    // Hex grid brightness near fingertips
+    if (currentHands.length > 0) {
+        currentHands.forEach(hand => {
+            FINGERTIPS.forEach(ti => {
+                const p = map(hand[ti]);
+                hexCells.forEach(h => {
+                    const d = Math.hypot(h.x - p.x, h.y - p.y);
+                    if (d < 80) h.bright = Math.max(h.bright, (1 - d/80));
+                });
+            });
+        });
+    }
+
+    ctx.globalCompositeOperation = 'source-over';
+}
+
+/* ══ MEDIAPIPE INIT ══ */
+function initMediaPipe() {
+    const hands = new Hands({ locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}` });
+    hands.setOptions({ maxNumHands:2, modelComplexity:1, minDetectionConfidence:0.7, minTrackingConfidence:0.7 });
+
+    hands.onResults(res => {
+        if (!audioCtx) return;
+        const lm = res.multiHandLandmarks || [];
+
+        if (currentHands.length > 0 && lm.length > 0) {
+            const op = currentHands[0][8], np = lm[0][8];
+            handVelocity = np ? Math.hypot(op.x-np.x, op.y-np.y) : 0;
+        } else handVelocity = 0;
+
+        currentHands = lm;
+        updateHum(lm);
+    });
+
+    const cam = new Camera(videoEl, {
+        onFrame: async () => await hands.send({ image: videoEl }),
+        width: 1280, height: 720, facingMode: 'user'
+    });
+    cam.start();
+}
+
+resize();
+</script>
+</body>
+</html>
